@@ -1,0 +1,10 @@
+cookies.json
+render.json
+__pycache__/
+target/
+build/
+/app-*.png
+/app-final*.png
+/find-wiki.png
+/gui-proof.png
+!docs/*.png

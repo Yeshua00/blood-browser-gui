@@ -1,0 +1,127 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Blood Browser GUI</title>
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; }
+  body { margin:0; font-family: ui-rounded, system-ui, sans-serif; background:#0a0a0c; color:#e6e9ef; }
+  header { display:flex; gap:8px; align-items:center; padding:8px; background:#0a0a0c; border-bottom:6px solid #fcee0a; position:sticky; top:0; z-index:2; flex-wrap:wrap; }
+  button { min-height:44px; min-width:44px; padding:0 14px; border:none; background:#fcee0a; color:#000; font-size:15px; font-weight:700; text-transform:uppercase; cursor:pointer; clip-path:polygon(0 0, calc(100% - 12px) 0, 100% 12px, 100% 100%, 0 100%); }
+  button:active { background:#00f0ff; }
+  button.go { background:#ff003c; color:#fff; }
+  input[type=text] { min-height:44px; border-radius:10px; border:1px solid #fcee0a; background:#0d0d10; color:#e6e9ef; padding:0 12px; font-size:15px; }
+  #url { flex:1 1 220px; }
+  #status { padding:6px 12px; font-size:13px; color:#00f0ff; background:#0d0d10; border-bottom:1px solid #2a2a2e; word-break:break-all; }
+  #status b { color:#e6e9ef; }
+  .err { color:#ff7a6b !important; }
+  #shotwrap { padding:8px; }
+  #shot { width:100%; display:block; border-radius:8px; border:1px solid #2a2a2e; background:#fff; cursor:pointer; }
+  #typebar { display:flex; gap:8px; padding:0 8px 8px; flex-wrap:wrap; align-items:center; }
+  #typetext { flex:1 1 180px; }
+  #typetarget { font-size:13px; color:#fcee0a; }
+  #textpanel { display:none; white-space:pre-wrap; padding:12px; font-size:14px; line-height:1.5; background:#0d0d10; margin:0 8px 16px; border:1px solid #2a2a2e; color:#00f0ff; max-height:50vh; overflow:auto; }
+  .hint { font-size:12px; color:#68707f; padding:0 12px 12px; }
+</style></head>
+<body>
+<header>
+  <button id="back" title="Back">&#8592;</button>
+  <button id="fwd" title="Forward">&#8594;</button>
+  <button id="reload" title="Reload">&#8635;</button>
+  <input type="text" id="url" placeholder="example.com" autocomplete="off" autocapitalize="off">
+  <button id="star" title="Bookmark this page">☆</button>
+  <button class="go" id="go">Go</button>
+  <button id="up" title="Scroll up">&#9650;</button>
+  <button id="down" title="Scroll down">&#9660;</button>
+  <button id="toggletext">Text</button>
+</header>
+<div id="tabs" style="display:flex;gap:6px;padding:6px 8px 0;flex-wrap:wrap"></div>
+<div id="bmarks" style="display:flex;gap:6px;padding:6px 8px 0;flex-wrap:wrap"></div>
+<div id="status">Type an address and hit Go. Pages render in the bundled Blood Browser engine — warm session, no Chromium.</div>
+<div id="shotwrap"><img id="shot" alt="Rendered page" style="display:none"></div>
+<div id="typebar">
+  <span id="typetarget">Click a text field in the page first, then type:</span>
+  <input type="text" id="typetext" placeholder="text to type" autocomplete="off">
+  <button id="typebtn">Type</button>
+  <button id="enterbtn">Press Enter</button>
+</div>
+<div id="textpanel"></div>
+<div class="hint">Clicks land where you tap the picture. Typing goes to the field you clicked. Cookies persist between pages. Pre-alpha engine: no logins, no secrets.</div>
+<script>
+const $ = id => document.getElementById(id);
+let activeSel = null, busy = false;
+async function api(path, body) {
+  const r = await fetch(path, {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(body||{})});
+  return r.json();
+}
+function show(st) {
+  busy = false;
+  const s = $('status');
+  if (st.error) { s.innerHTML = '<span class="err">' + st.error.replace(/</g,'&lt;') + '</span>'; }
+  else if (st.url) { s.innerHTML = '<b>' + (st.title||'').replace(/</g,'&lt;') + '</b> &middot; ' + st.url.replace(/</g,'&lt;') + ' &middot; ' + st.ms + ' ms'; }
+  if (st.hasShot) { $('shot').src = '/shot.png?t=' + Date.now(); $('shot').style.display = 'block'; }
+  $('textpanel').textContent = st.text || '';
+  activeSel = st.active;
+  $('typetarget').textContent = activeSel ? ('Typing into: ' + activeSel) : 'Click a text field in the page first, then type:';
+  if (st.url && document.activeElement !== $('url')) $('url').value = st.url;
+  $('back').disabled = !st.canBack; $('fwd').disabled = !st.canFwd;
+  $('star').textContent = st.bookmarked ? '★' : '☆';
+  if (st.bookmarks) {
+    const bar = $('bmarks'); bar.innerHTML = '';
+    st.bookmarks.forEach(b => {
+      const btn = document.createElement('button');
+      btn.textContent = '★ ' + (b.title || b.url).slice(0, 22);
+      btn.onclick = () => act('/api/go', {url: b.url});
+      bar.appendChild(btn);
+    });
+  }
+  window._hist = st.history || [];
+  if (st.tabs) {
+    const bar = $('tabs'); bar.innerHTML = '';
+    st.tabs.forEach((t, i) => {
+      const b = document.createElement('button');
+      b.textContent = (t.title || 'New Tab').slice(0, 24) || 'New Tab';
+      if (i === st.activeTab) { b.style.background = '#fcee0a'; b.style.color = '#000'; }
+      b.onclick = () => act('/api/tab/switch', {index: i});
+      bar.appendChild(b);
+    });
+    const plus = document.createElement('button');
+    plus.textContent = '+'; plus.style.background = '#ff003c'; plus.style.color = '#fff';
+    plus.onclick = () => act('/api/tab/new', {});
+    bar.appendChild(plus);
+    const close = document.createElement('button');
+    close.textContent = '✕';
+    close.onclick = () => act('/api/tab/close', {index: st.activeTab});
+    bar.appendChild(close);
+  }
+}
+async function act(path, body) { if (busy) return; busy = true; $('status').textContent = 'Rendering…'; show2(await api(path, body)); }
+function show2(st){ show(st); }
+$('go').onclick = () => { let u = $('url').value.trim(); if (!u) return;
+  if (!/^[a-z]+:\/\//i.test(u) && !u.startsWith('file:')) {
+    if (!u.startsWith('localhost') && !u.startsWith('127.') && (!u.includes('.') || u.includes(' '))) u = 'https://html.duckduckgo.com/html/?q=' + encodeURIComponent(u);
+    else u = 'https://' + u;
+  }
+  act('/api/go', {url: u}); };
+$('url').addEventListener('keydown', e => { if (e.key === 'Enter') $('go').click(); });
+$('back').onclick = () => act('/api/nav', {dir: -1});
+$('fwd').onclick = () => act('/api/nav', {dir: 1});
+$('reload').onclick = () => act('/api/reload', {});
+$('down').onclick = () => act('/api/action', {kind:'scroll', dy: 600});
+$('up').onclick = () => act('/api/action', {kind:'scroll', dy: -600});
+$('typebtn').onclick = () => { if (!activeSel) { $('status').textContent = 'Click a text field in the picture first.'; return; } act('/api/action', {kind:'type', selector: activeSel, text: $('typetext').value}); };
+$('enterbtn').onclick = () => act('/api/action', {kind:'press', key:'Enter'});
+$('toggletext').onclick = () => { const p = $('textpanel'); p.style.display = p.style.display === 'block' ? 'none' : 'block'; };
+$('star').onclick = () => {
+  if ($('star').textContent === '★') act('/api/bookmarks/remove', {url: $('url').value});
+  else act('/api/bookmarks/add', {});
+};
+$('shot').addEventListener('click', e => {
+  const r = e.target.getBoundingClientRect();
+  const x = Math.round((e.clientX - r.left) / r.width * 1280);
+  const y = Math.round((e.clientY - r.top) / r.height * 720);
+  act('/api/action', {kind:'click_xy', x, y});
+});
+fetch('/api/state').then(r => r.json()).then(show);
+</script>
+</body></html>
